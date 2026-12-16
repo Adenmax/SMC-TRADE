@@ -227,6 +227,9 @@ def eval_hold_buy(A, z, counter):
     if choch is None:
         return None, "tapped - waiting for 5m bullish CHoCH"
     k, L = choch
+    pre_low = float(np.min(l[tap:k + 1]))               # the swing low that led into the CHoCH
+    if k + 1 < n and np.min(c[k + 1:]) < pre_low:
+        return None, "setup invalidated - price closed below the swing low after the CHoCH"
     if counter:
         e = next((e for e in range(max(k, n - 2), n) if engulf_bull(o, c, e)), None)
         if e is None:
