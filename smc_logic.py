@@ -32,6 +32,8 @@ CFG = dict(
     min_risk_atr5=0.6,
     counter_trend_ok=True,
     max_candidates=4,
+    use_15m_filter=True,
+    m15_n=2, m15_lookback=64, m15_flips=3,
 )
 
 # Kill zones in New York time (video: Asia 8pm-12am, London 2-5am, NY AM 7-10am, NY PM 1-4pm).
@@ -87,6 +89,37 @@ def get_bias(df, n=3):
         return "bear"
     return "range"
 
+
+
+# ───────────────────────── 15-minute session bias (second video) ─────────────────────────
+def session_bias_15m(df):
+    """Direction of the latest structure break on the 15m chart (a body close beyond a swing).
+    Bullish -> buys only, bearish -> sells only. Choppy / no recent break -> 'unclear' = no trade."""
+    h, l, c = df["high"].values, df["low"].values, df["close"].values
+    n_ = CFG["m15_n"]
+    hi, lo = pivots(h, l, n_)
+    brk, used_h, used_l = [], set(), set()
+    for j in range(n_ + 2, len(df)):
+        ch = [p for p in hi if p <= j - 1 - n_]
+        if ch and ch[-1] not in used_h:
+            p = ch[-1]
+            if c[j] > h[p] and (j - 1 < p + 1 or np.max(c[p + 1:j]) <= h[p]):
+                used_h.add(p); brk.append((j, 1, float(h[p])))
+        cl = [p for p in lo if p <= j - 1 - n_]
+        if cl and cl[-1] not in used_l:
+            p = cl[-1]
+            if c[j] < l[p] and (j - 1 < p + 1 or np.min(c[p + 1:j]) >= l[p]):
+                used_l.add(p); brk.append((j, -1, float(l[p])))
+    recent = [b for b in brk if b[0] >= len(df) - CFG["m15_lookback"]]
+    if not recent:
+        return dict(dir="unclear", why="no structure break on the 15m in the last %d candles" % CFG["m15_lookback"])
+    seq = [b[1] for b in recent[-5:]]
+    flips = sum(1 for a, b in zip(seq[:-1], seq[1:]) if a != b)
+    if flips >= CFG["m15_flips"]:
+        return dict(dir="unclear", why="15m is choppy - direction flipped %d times in the last 5 breaks" % flips)
+    last = recent[-1]
+    return dict(dir="bull" if last[1] > 0 else "bear", level=last[2], flips=flips,
+                why="last 15m break: body close %s %.2f" % ("above" if last[1] > 0 else "below", last[2]))
 
 # ───────────────────────── POI finders ─────────────────────────
 def find_fvgs(df, tf, atr):
@@ -292,7 +325,7 @@ def htf_targets(df1, df4, entry_s, risk, sign):
 
 
 # ───────────────────────── master ─────────────────────────
-def analyze(symbol, raw4, raw1, raw5):
+def analyze(symbol, raw4, raw1, raw5, raw15=None):
     r = dict(signal=None, log=[])
     df4, df1, df5 = closed(raw4), closed(raw1), closed(raw5)
     if min(len(df4), len(df1), len(df5)) < 40:
@@ -303,6 +336,16 @@ def analyze(symbol, raw4, raw1, raw5):
     ref = b4 if b4 != "range" else b1
     r.update(price=price, bias4=b4, bias1=b1)
     r["log"].append("price %.2f | bias 4H=%s 1H=%s" % (price, b4, b1))
+
+    sb = None
+    if raw15 is not None and CFG["use_15m_filter"]:
+        df15 = closed(raw15)
+        if len(df15) >= 30:
+            sb = session_bias_15m(df15)
+            r["log"].append("15m session bias: %s (%s)" % (sb["dir"], sb["why"]))
+            if sb["dir"] == "unclear":
+                r["log"].append("no trade: 15m structure is unclear - wait for the market to show its hand")
+                return r
 
     cands = candidates(df4, df1, price)
     if not cands:
@@ -327,6 +370,9 @@ def analyze(symbol, raw4, raw1, raw5):
             res, stage = eval_fail_buy(A, zs)
         r["log"].append("POI %s -> %s" % (desc, stage))
         if res is None:
+            continue
+        if sb is not None and sb["dir"] != direction:
+            r["log"].append("  skipped: trade is against the 15m session bias (%s)" % sb["dir"])
             continue
 
         buf = CFG["sl_buf"]
@@ -356,6 +402,6 @@ def analyze(symbol, raw4, raw1, raw5):
             zone=z, zone_desc=desc, kind=res["kind"],
             choch=(res["choch"] * sign if res["choch"] is not None else None),
             entry=entry_s * sign, sl=sl_s * sign, sl_wide=wide_s * sign,
-            targets=tps, price=price, bias4=b4, bias1=b1, time=dt, session=get_session(dt))
+            targets=tps, price=price, bias4=b4, bias1=b1, m15=sb, time=dt, session=get_session(dt))
         return r
     return r
