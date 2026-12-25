@@ -1,9 +1,9 @@
 """
 Runner for the XAUUSD hold-or-fail model.
-Fetches 4H / 1H / 5m candles, runs smc_logic.analyze, sends ONE Telegram alert per confirmed setup.
+Fetches 4H / 1H / 15m / 5m candles, runs smc_logic.analyze, sends ONE Telegram alert per confirmed setup.
 
-Credits: 3 requests per symbol per run, and it only runs inside the Asian / London / NY-AM
-kill zones (about 120 runs a day), so roughly 360 credits a day per symbol (free limit 800).
+Credits: 4 requests per symbol per run, and it only runs inside the Asian / London / NY-AM
+kill zones (about 120 runs a day), so roughly 480 credits a day per symbol (free limit 800).
 """
 import os
 import json
@@ -106,6 +106,8 @@ def build_message(symbol, sig):
         lines.append("✅ C3  %s engulfing candle" % bull_word.capitalize())
         sl_note = "under the retest low" if buy else "above the retest high"
 
+    if sig.get("m15"):
+        lines.append("✅ 15m session bias: %s (%s)" % ({"bull": "bullish", "bear": "bearish"}[sig["m15"]["dir"]], sig["m15"]["why"]))
     lines.append("")
     lines.append("<b>Entry  %s</b>  (price now %s)" % (fmt(sig["entry"]), fmt(sig["price"])))
     lines.append("<b>SL     %s</b>  %s" % (fmt(sig["sl"]), sl_note))
@@ -153,11 +155,13 @@ def main():
         d1 = fetch(symbol, "1h", 150)
         time.sleep(8)
         d5 = fetch(symbol, "5min", 150)
-        if d4 is None or d1 is None or d5 is None:
+        time.sleep(8)
+        d15 = fetch(symbol, "15min", 150)
+        if d4 is None or d1 is None or d5 is None or d15 is None:
             print("%s: missing data, skipping this run" % symbol)
             continue
 
-        res = analyze(symbol, d4, d1, d5)
+        res = analyze(symbol, d4, d1, d5, d15)
         for line in res["log"]:
             print("  " + line)
         sig = res["signal"]
